@@ -74,6 +74,20 @@
                 animation: breathe 2.4s ease-in-out infinite; }
   #start .small { font-size: 12px; letter-spacing: .15em; color: rgba(255, 255, 255, .5); }
   @keyframes breathe { 50% { opacity: .55; } }
+  #code { position: fixed; inset: 0; margin: 0; padding: 18px 22px; overflow: hidden; pointer-events: none;
+          font: 12.5px/1.55 "SF Mono", Menlo, Consolas, monospace; color: #8b93c4; white-space: pre;
+          opacity: .62; transition: opacity .8s;
+          -webkit-mask-image: radial-gradient(ellipse 34% 55% at 50% 52%, rgba(0,0,0,.28), #000 85%);
+          mask-image: radial-gradient(ellipse 34% 55% at 50% 52%, rgba(0,0,0,.28), #000 85%); }
+  #code.off { opacity: 0; }
+  #code .ln { height: 1.55em; }
+  #code .no { display: inline-block; width: 3.2em; color: #3d4470; text-align: right; margin-right: 1.4em; }
+  #code .k { color: #c792ea; } #code .s { color: #c3e88d; } #code .n { color: #f78c6c; }
+  #code .c { color: #5c6a8a; font-style: italic; } #code .f { color: #82aaff; } #code .p { color: #89ddff; }
+  #code .cur { display: inline-block; width: .6em; height: 1.1em; vertical-align: -2px; background: #ffd27a;
+               box-shadow: 0 0 8px #ffd27a; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (max-width: 700px) { #code { font-size: 10px; padding: 12px; } }
   #toast {
     position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 10px 18px;
     background: rgba(10, 12, 26, .8); border: 1px solid rgba(255, 255, 255, .15); border-radius: 12px;
@@ -100,6 +114,7 @@
 </head>
 <body class="intro">
 <canvas id="bg"></canvas>
+<pre id="code"></pre>
 <canvas id="gl"></canvas>
 <canvas id="fx"></canvas>
 <div id="stage"></div>
@@ -117,6 +132,7 @@
   <button data-theme="ice"><span class="dot" style="color:#7fdcff;background:#7fdcff"></span>极光冰雪</button>
   <button data-theme="pink"><span class="dot" style="color:#ff8fd0;background:#ff8fd0"></span>梦幻粉紫</button>
   <span class="sep"></span>
+  <button id="bCode" class="on">&lt;/&gt; 代码</button>
   <button id="bReplay">↻ 重新画</button>
   <button id="bMusic">♪ 铃儿响叮当</button>
   <button id="bMorph">✦ 星河聚散</button>
@@ -1044,6 +1060,81 @@ function updateIntro(dt) {
   }
 }
 
+/* ---------------- 背景里滚动的代码（就是这个页面自己的源代码） ---------------- */
+const codeEl = $('code');
+const SRC = (() => {
+  const raw = document.querySelector('script:not([src])').textContent.replace(/\t/g, '  ').split('\n');
+  const out = [];
+  for (const l of raw) if (l.trim() || (out.length && out[out.length - 1].trim())) out.push(l.replace(/\s+$/, ''));
+  return out;
+})();
+const KW = new Set(('const let var function return if else for while of in new true false null this break continue async await ' +
+  'try catch throw typeof uniform attribute varying precision void float vec2 vec3 vec4 mat4 int').split(' '));
+const TOKEN = /(\/\/.*$|\/\*.*?\*\/)|('(?:\\.|[^'\\])*'?|"(?:\\.|[^"\\])*"?|`[^`]*`?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)|(\s+)|([^\sA-Za-z_$\d'"`]+)/g;
+function tokenize(line) {
+  const toks = []; let m; TOKEN.lastIndex = 0;
+  while ((m = TOKEN.exec(line))) {
+    const t = m[0];
+    let c = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'n' : m[6] ? 'p' : '';
+    if (m[4]) c = KW.has(t) ? 'k' : line[TOKEN.lastIndex] === '(' ? 'f' : '';
+    toks.push([t, c]);
+    if (!t.length) TOKEN.lastIndex++;
+  }
+  return toks;
+}
+const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function lineHTML(no, toks, upto) {
+  let h = `<span class="no">${no}</span>`, n = 0;
+  for (const [t, c] of toks) {
+    if (n >= upto) break;
+    const part = t.slice(0, upto - n); n += part.length;
+    h += c ? `<span class="${c}">${esc(part)}</span>` : esc(part);
+  }
+  return h;
+}
+const code = { li: 0, ci: 0, acc: 0, el: null, toks: null, on: true };
+function codeMaxLines() {
+  const lh = parseFloat(getComputedStyle(codeEl).lineHeight) || 19;
+  return Math.ceil(innerHeight / lh) + 1;
+}
+function newCodeLine() {
+  code.toks = tokenize(SRC[code.li]);
+  code.el = document.createElement('div'); code.el.className = 'ln';
+  codeEl.appendChild(code.el);
+  const max = codeMaxLines();
+  while (codeEl.children.length > max) codeEl.removeChild(codeEl.firstChild);
+  codeEl.scrollTop = codeEl.scrollHeight;
+}
+function updateCode(dt) {
+  if (!code.on) return;
+  const cps = intro.phase === 'wait' ? 70 : intro.phase === 'done' ? 260 : 1100; // 开场时代码“敲”得飞快
+  code.acc += cps * dt;
+  if (!code.el) newCodeLine();
+  let budget = Math.floor(code.acc); code.acc -= budget;
+  while (budget > 0) {
+    const len = SRC[code.li].length, take = Math.min(budget, len - code.ci);
+    code.ci += take; budget -= take;
+    if (code.ci >= len) {
+      code.el.innerHTML = lineHTML(code.li + 1, code.toks, len);
+      code.li = (code.li + 1) % SRC.length; code.ci = 0;
+      newCodeLine();
+      budget -= 2; // 换行稍作停顿
+    }
+  }
+  code.el.innerHTML = lineHTML(code.li + 1, code.toks, code.ci) + '<span class="cur"></span>';
+}
+// 打开页面时先铺满大半屏代码
+for (let i = 0, n = Math.floor(codeMaxLines() * 0.7); i < n; i++) {
+  newCodeLine(); code.el.innerHTML = lineHTML(code.li + 1, code.toks, SRC[code.li].length);
+  code.li = (code.li + 1) % SRC.length;
+}
+code.el = null;
+$('bCode').addEventListener('click', () => {
+  code.on = !code.on;
+  $('bCode').classList.toggle('on', code.on);
+  codeEl.classList.toggle('off', !code.on);
+});
+
 /* ---------------- 主循环 ---------------- */
 let prev = performance.now(), time = 0, beat = 0;
 function render() {
@@ -1076,6 +1167,7 @@ function frame(now) {
   gyroYaw += (gyroTarget - gyroYaw) * Math.min(1, dt * 4);
   morph += clamp(morphTarget - morph, -dt / 3, dt / 3);
   updateIntro(dt);
+  updateCode(dt);
   lerpTheme(Math.min(1, dt * 2.5));
   beat *= Math.exp(-dt * 6);
   if (actx) while (beatQueue.length && beatQueue[0] <= actx.currentTime) { beatQueue.shift(); beat = 1; }
